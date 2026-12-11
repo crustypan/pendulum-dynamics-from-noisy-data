@@ -1,6 +1,12 @@
 # Learning Nonlinear Pendulum Dynamics from Noisy Data
 
-Can a model learned from noisy pendulum angles predict a release angle it has not seen and still obey the pendulum's energy law? I studied this with an ideal, undamped pendulum, where the correct force and energy are known. I began with clean-data baselines, then tested noisy equation fitting, proved the energy law in Lean 4, investigated failed predictions, and compared three fitting methods under a fixed training budget. A completed prediction can still have large physical-energy drift.
+Can a model fitted to noisy angle measurements predict the motion of a pendulum released from an unseen angle while respecting its energy law? I studied this with an ideal, undamped pendulum, where the correct force and energy are known. I began with clean-data baselines, then tested noisy equation fitting, proved the energy law in Lean 4, investigated failed predictions, and compared three fitting methods under a fixed training budget. A completed prediction can still have large physical-energy drift.
+
+Phase 2 compares the first two methods below. Phase 5 adds a weak form of Sparse Identification of Nonlinear Dynamics (SINDy) and compares all three methods with four training trajectories per design.
+
+- **Direct difference** estimates velocity and acceleration from differences between nearby angle samples.
+- **Local polynomial (Savitzky–Golay)** fits a polynomial to a short window of angle samples and differentiates it to estimate velocity and acceleration.
+- **Weak-form SINDy** integrates the equation over short time windows, moving derivatives onto known test functions so the fit can use the measured angles directly.
 
 The observations are simulated. The candidate equation library already contains the sine term. The project tests whether a method selects that term and uses it well; it does not claim to discover the sine function without prior knowledge.
 
@@ -12,55 +18,7 @@ The example below uses four training releases at 5°, 15°, 30°, and 60°. It t
 
 [![Predicted angle and physical-energy deviation for a held-out 95-degree release](figures/overview/heldout_95deg.png)](figures/overview/heldout_95deg.png)
 
-*Figure 1. A completed prediction is not necessarily a physical prediction. [Plot source](figures/overview/make_overview.py).*
-
-## Results at a glance
-
-Click a figure for its full-size PNG. Source data and scripts are linked in the sections below.
-
-### Phase 1. Predicting unseen angles
-
-[![Held-out angle RMSE for linear, sine and cubic pendulum models at 45, 75 and 90 degrees](figures/baseline/test_rmse.png)](figures/baseline/test_rmse.png)
-
-The fitted sine model averages about 1.1–1.2 × 10⁻⁶ rad in held-out angle RMSE. The linear and cubic fits have larger errors at higher release angles.
-
-### Phase 2. Recovering an equation from noisy angles
-
-[![Noise robustness of SINDy showing test error, sine-only recovery, coefficient error and completion](figures/noise_sindy/noise_robustness.png)](figures/noise_sindy/noise_robustness.png)
-
-Of 120 noisy fits per method, Savitzky–Golay recovered sine-only support in 31; central differences recovered it in 0. The test RMSE panel includes only seeds that completed all three test angles.
-
-### Phase 3. Comparing fitted and physical energy
-
-[![At 90 degrees the linear model has small variation in its own energy and large variation in physical energy](figures/energy_drift/baseline_conservation.png)](figures/energy_drift/baseline_conservation.png)
-
-At 90° with Training A, the linear model's own energy changes by at most 4.16 × 10⁻¹¹ of its initial value in the sampled trajectory. The corresponding physical energy change is 20.0%. See the [Lean energy proofs](lean/Pendulum/Energy.lean) and [SINDy drift comparison](figures/energy_drift/physical_energy_drift.png).
-
-### Phase 4. Diagnosing failed SINDy predictions
-
-[![Fitted and reference release accelerations and guard stops by held-out release angle](figures/failure_diagnostics/failure_mechanisms.png)](figures/failure_diagnostics/failure_mechanisms.png)
-
-Both solver settings reproduced the 100 rad/s speed limit in all 98 stopped rollouts; 97 began at 75° or 90°. The left panel shows a fit that predicts outward acceleration at 90° despite low validation error.
-
-### Phase 5. Training-angle coverage and weak-form SINDy
-
-Each design uses four training trajectories. The narrow design uses 5°, 15°, 25° and 30°. The wide design replaces 25° with 60°. Model selection uses separate 10° and 20° validation runs. The new 50°, 80° and 95° releases are evaluated after selection is frozen.
-
-The table pools the three noisy conditions at the primary 80° and 95° releases, outside both training ranges.
-
-| Method | State-limit stops, narrow | State-limit stops, wide | Sine-only models, narrow | Sine-only models, wide |
-| --- | ---: | ---: | ---: | ---: |
-| Direct differences | 88/120 | 0/120 | 0/60 | 0/60 |
-| Savitzky–Golay | 11/120 | 2/120 | 19/60 | 15/60 |
-| Weak form | 8/120 | 2/120 | 31/60 | 25/60 |
-
-[![State-limit stops and sine-only recovery by noise level and training design](phase5/results/main/figures/benchmark_outcomes.png)](phase5/results/main/figures/benchmark_outcomes.png)
-
-Among matched trajectories that both methods completed, weak-form SINDy reduced the mean angle RMSE relative to Savitzky–Golay by 0.325 rad in the narrow design and 0.170 rad in the wide design. The wide direct-difference fits completed all 120 primary tests, with a median maximum physical energy deviation of 39.24 times the initial energy.
-
-[Paired-effects figure with 95% bootstrap intervals](phase5/results/main/figures/paired_effects.png)
-
-The complete archive includes all 1,098 test outcomes and 732 tighter-tolerance checks. [Phase 5 report](phase5/RESULTS.md) · [95° trajectory and energy example](phase5/results/main/figures/heldout_example.png) · [Paired comparison table](phase5/results/main/paired_contrasts.csv)
+*Figure 1. A completed prediction is not necessarily a physical prediction. Panel B shows the absolute change in physical energy as a fraction of its initial value on a logarithmic vertical axis. A value of 10⁻² means a 1% deviation. All four curves start at zero deviation, below the plotted range. [Plot source](figures/overview/make_overview.py).*
 
 ## Physical model
 
@@ -92,71 +50,174 @@ $$
 
 This rate is zero for the ideal force $f=-k\sin\theta$. I use the same physical energy to check every fitted model, even when a model has a different energy of its own.
 
-## How the study developed
+## Experiments and results
 
-### Phase 1 — Clean-data baseline
+### Phase 1. How much does the force law matter with clean data?
 
-I first asked how much the force law matters when measurement noise is absent. The three chosen acceleration families were $-a\theta$, $-a\sin\theta$, and $-a\theta-b\theta^3$. A five-point central difference estimated acceleration from sampled angles, and least squares fitted the coefficients. Each trajectory started from rest, ran for 10 seconds, and was sampled every 0.02 seconds. Training A used 5°, 15°, and 30° releases; Training B added 60°. Validation used 10° and 20°; tests used 45°, 75°, and 90°.
+> On clean data, the fitted sine law predicted all three unseen releases more accurately than either polynomial approximation, establishing a baseline for prediction without measurement noise.
 
-At the 90° test under Training A, the sine fit had angle RMSE $1.43\times10^{-6}\,\mathrm{rad}$, compared with $1.73\,\mathrm{rad}$ for the linear fit and $0.322\,\mathrm{rad}$ for the cubic fit. This agrees with the physical expectation: a local approximation is unreliable far from the hanging position. Training B changed both the number of trajectories and the angular range. I could not attribute any improvement to coverage alone, which motivated the fixed-budget design in Phase 5. [Saved coefficients and errors](results/baseline/metrics.csv)
+#### Research question
 
-### Phase 2 — Learning from noisy angles
+How much accuracy is lost when a force law fitted at small release angles is used to predict a larger swing? The simulator follows the known ideal law, with angular acceleration −9.81 sin θ. Clean observations give a baseline for measuring the effect of the chosen force law before measurement noise enters the study.
 
-I then added independent Gaussian noise to each measured angle, with standard deviation 0°, 0.5°, 2°, or 5°. There was one clean run and 20 noise realizations at each positive level. The same noisy observations were used when comparing derivative estimators. Model settings were selected on the 10° and 20° validation releases before testing the frozen equations at 45°, 75°, and 90°.
+#### Method
 
-Sparse Identification of Nonlinear Dynamics (SINDy) fitted coefficients from the supplied library $\{\theta,\theta^3,\sin\theta,\omega\}$:
+I estimated acceleration from clean angles with a five-point central difference and fitted each model’s coefficients by least squares. Training A used releases at 5°, 15°, and 30°. Training B added a 60° release. For each fitted equation, I compared its 10-second angle trajectory with the ideal reference at three unseen releases (45°, 75°, 90°).
 
-$$
-\dot\omega=c_1\theta+c_2\theta^3+c_3\sin\theta+c_4\omega.
-$$
+| Model | Angular acceleration | Why include it? |
+| --- | --- | --- |
+| M1 · Linear | −aθ | The small-angle approximation gives the simplest baseline. |
+| M2 · Sine | −a sin θ | The ideal pendulum follows a sine law, so this model tests how accurately the data recover its coefficient. |
+| M3 · Cubic | −aθ − bθ³ | The cubic term is the next correction in the expansion of sine. It tests whether that correction improves predictions at larger angles. |
 
-Direct differences estimate acceleration by dividing a second angle difference by the squared 0.02-second interval. This greatly magnifies noise: at 2° angle noise, the estimated acceleration-noise scale is about $214\,\mathrm{rad/s^2}$, while the reference acceleration is at most about $10\,\mathrm{rad/s^2}$. Savitzky–Golay smoothing instead differentiates a polynomial fitted in a local time window. Across 120 noisy fits per method, smoothing selected only the sine term in 31; direct differences did so in none. Of 732 held-out trajectories, 634 completed and 98 hit a predefined state limit. Stopped paths are reported separately from angle-error summaries. [Method and noise breakdown](docs/phase2_results.md)
+#### Results
 
-### Phase 3 — Proving and measuring energy change
+M2 had the smallest angle error at all three test releases in both training sets. At 90° under Training A, the root mean square error (RMSE) was **1.73 rad for M1, 0.322 rad for M3, and 1.43 × 10⁻⁶ rad for M2**. [Test data](results/baseline/metrics.csv)
 
-Lean 4 and Mathlib check the energy-rate formula above under explicit differentiability and differential-equation assumptions. Substituting the ideal force gives zero rate; a separate interval theorem proves conservation along an exact solution. For a fitted four-term law, Lean gives
+[![Angle prediction error at three test release angles under Training A and B, with the ideal pendulum at zero error](readme-assets/phase1-angle-rmse.png)](readme-assets/phase1-angle-rmse.png)
 
-$$
-\frac{dE_{\mathrm{phys}}}{dt}
-=\omega\bigl[c_1\theta+c_2\theta^3+(c_3+k)\sin\theta+c_4\omega\bigr].
-$$
+The horizontal axis gives the test release angle. Each point gives the angle RMSE over the full 10 seconds. Lower is better. The dashed line shows the reference compared with itself (zero error). The vertical scale is linear up to 10⁻⁶ rad and logarithmic above it.
 
-The rate is zero at every real state exactly when $c_1=c_2=c_4=0$ and $c_3=-k$. One indexed theorem applies this result to the 244 archived Phase 2 coefficient vectors, represented as exact rationals. The proof does not certify that a fitted law describes the real pendulum or that a numerical solver is exact.
+#### Interpretation
 
-A model can conserve its own energy and still violate the reference energy law. For this fitted library, its own energy satisfies
+The cubic correction improved the large-angle prediction, but a substantial error remained even with clean data. This gives a physical reason to track which terms the noisy fits select in Phase 2. Training B also changed two things at once by adding a fourth trajectory at a larger angle. Phase 5 kept the number of trajectories fixed to measure the effect of angular coverage.
 
-$$
-E_{\mathrm{fit}}=\frac{\omega^2}{2}-\frac{c_1\theta^2}{2}-\frac{c_2\theta^4}{4}+c_3(\cos\theta-1),
-\qquad \frac{dE_{\mathrm{fit}}}{dt}=c_4\omega^2.
-$$
+### Phase 2. Can noisy angle measurements distinguish the sine law from its alternatives?
 
-Thus $c_4=0$ gives conservation of $E_{\mathrm{fit}}$, even if the model has the wrong physical potential. For example, the Phase 1 linear fit at 90° changes its own sampled energy by at most $4.16\times10^{-11}$ of its initial value, while its sampled physical energy changes by about 20.0%. I report numerical drift over the saved times as
+> Local polynomial smoothing helped recover the pendulum law from noisy angles, selecting only the sine term in 31 of 120 fits compared with 0 of 120 using direct differences.
 
-$$
-D_E=\frac{\max_i|E_{\mathrm{phys}}(t_i)-E_{\mathrm{phys}}(0)|}{E_{\mathrm{phys}}(0)}.
-$$
+#### Research question
 
-This sampled diagnostic is not a bound for every time. [Lean source](lean/Pendulum/Energy.lean) · [Proof and numerical audit](docs/phase3_results.md)
+Can noisy angle measurements identify both the sine term and its coefficient when the linear and cubic alternatives from Phase 1 are available? The equation describes angular acceleration. At the 0.02 s sampling interval, direct second differences amplify 2° angle noise to an estimated acceleration noise of about 214 rad/s², far above the ideal pendulum’s maximum angular acceleration of 9.81 rad/s².
 
-### Phase 4 — Investigating stopped predictions
+#### Method
 
-The 98 stopped Phase 2 tests might have been caused by the numerical solver rather than the fitted equations. I kept the equations fixed and replayed every stopped test with tighter tolerances. All 98 again reached the $100\,\mathrm{rad/s}$ angular-speed guard; 97 started at 75° or 90°. The guard is a numerical stop rule, not a physical speed limit. By comparison, an ideal pendulum released from rest at or below 90° has maximum speed $\sqrt{2k}\approx4.43\,\mathrm{rad/s}$.
+I used sparse regression (SINDy) to fit angular acceleration as **c₁θ + c₂θ³ + c₃ sin θ + c₄ω**, where θ is angle and ω is angular velocity. The first two terms allow the approximations tested in Phase 1. The velocity term allows a damping-like force, whose true coefficient is zero here. Recovering the ideal law requires retaining only sin θ and estimating c₃ close to −9.81.
 
-One frozen fit had only about $0.0407\,\mathrm{rad}$ validation error but predicted outward acceleration of $+4.08\,\mathrm{rad/s^2}$ at 90°. The reference predicts $-9.81\,\mathrm{rad/s^2}$. Near small angles, $\theta$ and $\sin\theta$ are similar, so large fitted coefficients can cancel on validation data and separate at a large test angle. The energy-rate formula then shows how the wrong force changes physical energy. This gave a physical explanation for a failure that angle error on the validation set did not reveal. [Frozen-model analysis](docs/phase4_failure_analysis.md)
+I compared two ways to estimate derivatives from matched noisy observations. **P1** uses direct central differences and **P2** uses Savitzky–Golay local polynomial differentiation. I selected models on separate 10° and 20° releases and tested them at 45°, 75°, and 90°. Phase 5 adds weak-form SINDy as the third method.
 
-### Phase 5 — Testing coverage with a fixed data budget
+#### Results
 
-Phase 1 could not separate training coverage from training count. I therefore used four trajectories in each Phase 5 design: 5°, 15°, 25°, 30° for narrow coverage and 5°, 15°, 30°, 60° for wide coverage. Validation remained at 10° and 20°. The new tests were 50°, 80°, and 95°, with 80° and 95° as the primary comparison. The methods used matched noise realizations and the same number of observed samples.
+Across 120 noisy fits per method, P2 retained only the sine term in **31 fits**, and P1 in **zero**. At 5° noise under Training B, both methods completed all 20 repetitions. P2 reduced mean angle RMSE from 1.25 to 0.68 rad, yet only one of those 20 fits retained the sine term alone. [Full results](docs/phase2_results.md)
 
-I compared direct differences, Savitzky–Golay differentiation, and weak-form SINDy. In the weak form, smooth test functions are integrated against the equation; integration by parts transfers time derivatives from noisy measurements to known test functions. All methods used the same four-term candidate library and validation-based selection. The study selected 366 models and planned 1,098 held-out trajectories. Of these, 986 completed and 112 hit a state limit.
+[![Four Phase 2 outcomes versus angle measurement noise for two training sets and two derivative estimators](figures/noise_sindy/noise_robustness.png)](figures/noise_sindy/noise_robustness.png)
 
-Wide coverage removed all 88 direct-difference stops seen in the narrow design's 120 primary tests, but the wide direct fits had a median maximum physical-energy deviation of 39.24 times the initial energy among completed primary tests. On paired trajectories that both methods completed, weak-form SINDy reduced mean angle RMSE relative to Savitzky–Golay by $0.325\,\mathrm{rad}$ for narrow coverage and $0.170\,\mathrm{rad}$ for wide coverage. At 5° noise, sine-only recovery remained low even for weak-form fitting (2/20 narrow and 1/20 wide). All 732 primary tests kept the same completion status when replayed at tighter solver tolerances. [Protocol](phase5/PROTOCOL.md) · [Full tables and intervals](phase5/RESULTS.md)
+All panels use angle noise standard deviation (degrees) on the horizontal axis. Each condition has one clean run and 20 repetitions per positive noise level. Blue circles denote Training A and orange squares Training B. Dashed lines show P1 and solid lines P2.
 
-## Interpretation and limits
+| Panel | What the vertical axis measures | How to read it |
+| --- | --- | --- |
+| Upper left | Mean test angle RMSE (rad), on a log scale | Lower is better. Only repetitions that completed all three 10-second tests (45°, 75°, 90°) contribute. |
+| Upper right | Fraction of fits that retained only sin θ | Higher is better. The vertical bars give 95% confidence intervals for this fraction. |
+| Lower left | Mean relative error in the sine coefficient, on a log scale | Lower is better. Among fits retaining sine, 1 means the coefficient error equals 100% of the true coefficient’s magnitude. |
+| Lower right | Fraction of repetitions that completed all three tests | Higher means more fits ran to the end. Where this fraction is zero, the upper-left panel has no error value to plot. |
 
-The five phases answer different parts of the same question. The clean-data test shows why the sine force matters at large angles. The noisy-data test shows how second differentiation can damage equation selection. The Lean proof states the energy law precisely, and the frozen-model replay links wrong extrapolated force to stopped predictions. Phase 5 controls the training budget and shows that fewer stops do not guarantee a physically sound equation.
+#### Interpretation
 
-I report equation support, trajectory error and completion, and physical-energy deviation separately. This is a synthetic benchmark with known initial conditions and a candidate library that includes $\sin\theta$. It has not been tested on a real sensor. Different sampling rates, noise structures, and independent high-angle validation are useful next tests. The [six-page report](report/pdf/research_report.pdf) and [Research Highlight](report/pdf/research_highlight.pdf) cover v1 (Phases 1–4); [Phase 5](phase5/RESULTS.md) is documented separately.
+Smoothing the observations helped recover the sine law, but a smaller trajectory error could still accompany an incorrect equation. Phase 3 therefore evaluated the physical energy of predictions from all 244 selected equations, keeping their coefficients fixed. Phase 4 examined the 98 test trajectories that stopped early.
+
+### Phase 3. Do the equations learned in Phase 2 conserve physical energy?
+
+> Among completed predictions from noisy fits, sine-only equations conserved physical energy more closely, with a median peak deviation of 0.119% of initial energy compared with 242% for equations containing other terms.
+
+#### Research question
+
+Phase 2 showed that even an equation with extra terms could predict a complete swing. Did those predictions respect the constant total energy of an undamped pendulum? A common physical energy test lets us compare equations even when their force laws imply different potentials.
+
+#### Method
+
+I evaluated the 244 fixed Phase 2 equations at 45°, 75°, and 90°. From each predicted angle θ and angular velocity ω, I computed the ideal pendulum’s energy per unit moment of inertia, **E = ω²/2 + 9.81(1 − cos θ)**. For each completed test, D_E is the largest absolute change in energy at the saved times divided by its initial energy.
+
+I checked the conservation condition for the four-term equation in Lean 4. As a separate comparison, I took the clean 90° trajectories from Phase 1 (Training A) and calculated their energy twice, using the ideal potential and then each model’s own potential.
+
+#### Results
+
+**Phase 2 equations.** Of 732 test trajectories, 634 completed. Of those, 12 came from clean fits and 622 from noisy fits. Among the 622 noisy-fit trajectories, median D_E was **0.119%** for sine-only equations (93 trajectories) and **242%** for fits containing other terms (529 trajectories). The 98 early stops were counted separately. [Energy results](docs/phase3_results.md)
+
+[![Energy deviation and test completion for the 244 equations fitted in Phase 2](figures/energy_drift/physical_energy_drift.png)](figures/energy_drift/physical_energy_drift.png)
+
+Against increasing noise, the upper panels show median energy deviation across complete repetitions (left) and the fraction completing all three angles (right). Each complete repetition contributes its mean D_E across the three angles. Below, the left panel plots D_E against angle RMSE for individual trajectories. The right compares D_E under the original and tighter solver settings.
+
+**Phase 1 comparison.** For M1, the same 90° trajectory showed a maximum deviation of **20.0%** under the ideal pendulum’s energy formula and only **4.16 × 10⁻¹¹** of its initial energy under its own formula.
+
+[![At 90 degrees the linear model has small variation in its own energy and large variation in physical energy](figures/energy_drift/baseline_conservation.png)](figures/energy_drift/baseline_conservation.png)
+
+Both panels plot absolute fractional energy change against time on a logarithmic vertical scale. The left uses ideal pendulum energy for all trajectories. The right uses each model’s own energy. Within the four-term library, the Lean proof established that the physical energy rate vanishes at every state exactly when the coefficients are (0, 0, −9.81, 0). [Lean proof](lean/Pendulum/Energy.lean)
+
+#### Interpretation
+
+The linear model conserves energy for its quadratic potential, even when the same swing violates the pendulum’s gravitational energy law. The proof also explains why a sine-only fit can have a small physical energy error if its coefficient is slightly off. Phase 5 uses the common physical energy test alongside angle error and completion to judge each method’s predictions.
+
+### Phase 4. Diagnosing failed SINDy predictions
+
+> To trace the failed predictions, I reran all 98 with tighter solver tolerances and reproduced every speed-limit stop, linking the failures to large speeds predicted by the fitted equations.
+
+#### Research question
+
+Phase 2 produced 98 early stops, which the Phase 3 energy summaries counted separately. Were these stops sensitive to solver precision, or did the fitted equations predict physically implausible speeds at new release angles? Explaining these cases matters because an error summary over completed predictions alone omits them.
+
+#### Method
+
+I kept the fitted coefficients and initial conditions fixed and replayed all 98 stopped tests under the original and tighter solver tolerances. For each replay, I recorded the stopping time, the limit reached, and the predicted acceleration from rest. I grouped the stops by release angle and examined the model with the lowest validation error among those that stopped.
+
+#### Results
+
+Both solver settings reproduced the **100 rad/s angular-speed stop in all 98 cases**. One stop occurred at 45°, 42 at 75°, and 55 at 90°. Energy conservation bounds the ideal speed at **4.43 rad/s** for a pendulum released from rest at any of these angles.
+
+[![Fitted and reference release accelerations and guard stops by held-out release angle](figures/failure_diagnostics/failure_mechanisms.png)](figures/failure_diagnostics/failure_mechanisms.png)
+
+**Left panel.** The horizontal axis gives release angle and the vertical axis gives acceleration just after release. The shaded band marks the two validation angles, 10° and 20°. The illustrated fit had a validation RMSE of only 0.0407 rad. At +90° it predicted +4.08 rad/s² (outward), while gravity gives −9.81 rad/s² (inward). **Right panel.** Bar height counts stops at each release angle, grouped by the two Phase 2 derivative methods. Of all 98 stopped trajectories, eight began outward and 90 began inward. [Replay data and cases](docs/phase4_failure_analysis.md)
+
+#### Interpretation
+
+Reproducing the same speed threshold with tighter tolerances points to the learned dynamics as the source of the excessive speeds. In the illustrated model, large coefficients on θ and sin θ partly cancelled at the small validation angles. At 90° the cancellation broke down and the predicted force reversed. This explains how a fit could pass small-angle validation yet fail at a larger release.
+
+Of the 98 stops, 97 occurred beyond both training ranges, at 75° or 90°. This concentration motivated the Phase 5 test of wider angular coverage with four training trajectories in each design. It also made early stops an outcome to report alongside the angle and energy errors of completed predictions.
+
+### Phase 5. Training-angle coverage and weak-form SINDy
+
+> With four training trajectories per design, wider release angles reduced stops for all three methods, and weak-form fitting predicted angles more accurately than local polynomial smoothing on tests both completed.
+
+#### Research question
+
+Phase 4 found that 97 of 98 early stops occurred beyond both training ranges. Would including a larger training swing reduce those failures? In Phase 1, extending the range also added a trajectory, so the two effects were inseparable. I kept the training budget fixed here and also tested whether avoiding pointwise acceleration estimates could improve on the two derivative methods used in Phase 2.
+
+#### Method
+
+Both designs used four 10-second trajectories sampled every 0.02 seconds. The narrow design used 5°, 15°, 25°, and 30°. The wide design replaced **25° with 60°**, keeping the other three releases and the total number of observations fixed.
+
+I compared direct differences, Savitzky–Golay differentiation, and weak-form SINDy on the same noisy readings and four candidate terms. The weak form integrates the equation over short time windows. Integration by parts transfers derivatives from the noisy angles to a known smooth function, so the fit can use angle measurements directly.
+
+Each method and training design had one clean trial and 20 trials at each noise level (0.5°, 2°, 5°). I selected equations using separate 10° and 20° releases, then tested the 366 selected equations at 50°, 80°, and 95°. The primary tests were **80° and 95°**, outside both training ranges. The 50° release falls inside the wide range and is reported separately. [Experimental protocol](phase5/PROTOCOL.md)
+
+#### Results
+
+The table pools the three positive noise levels. Each method produced **60 noisy fits per design**. Each fit predicted two primary releases, giving **120 trajectories** to check for early stops. A sine-only fit retained sin θ as its sole term.
+
+| Method | State-limit stops, narrow | State-limit stops, wide | Sine-only models, narrow | Sine-only models, wide |
+| --- | ---: | ---: | ---: | ---: |
+| Direct differences | 88/120 | 0/120 | 0/60 | 0/60 |
+| Savitzky–Golay | 11/120 | 2/120 | 19/60 | 15/60 |
+| Weak form | 8/120 | 2/120 | 31/60 | 25/60 |
+
+[![State-limit stops and sine-only recovery by noise level and training design](phase5/results/main/figures/benchmark_outcomes.png)](phase5/results/main/figures/benchmark_outcomes.png)
+
+**Reading the figure.** The left column shows narrow training and the right shows wide training. The horizontal axis is the standard deviation of angle noise in degrees. The upper panels show the fraction of trajectories that stopped early (lower is better). The lower panels show the fraction of fits that selected only sine (higher is better). Orange circles show direct differences, blue squares Savitzky–Golay, and green triangles weak-form SINDy.
+
+On matched tests that both methods completed, weak-form SINDy reduced mean angle RMSE relative to Savitzky–Golay by **0.325 rad** with narrow training and **0.170 rad** with wide training. In the paired comparison plot, each dot gives the first group’s value minus the second’s. Horizontal bars give 95% bootstrap intervals. For angle RMSE, values below zero favor the first group. [Paired comparison plot](phase5/results/main/figures/paired_effects.png) · [Paired data](phase5/results/main/paired_contrasts.csv)
+
+#### Interpretation
+
+**Training coverage.** Replacing 25° with 60° reduced early stops for all three methods. For direct differences, stops fell from 88 to zero across 120 tests per design. The paired angle-error intervals for wide versus narrow training all included zero, so the experiment leaves the effect of wider coverage on angle accuracy unresolved.
+
+**Equation recovery.** The weak form recovered the sine term alone more often than either Phase 2 method in both designs. Noise still mattered. At 0.5° noise it recovered sine alone in 18 of 20 fits per design, falling to 2 of 20 narrow fits and 1 of 20 wide fits at 5° noise.
+
+**Physical validity.** The Phase 3 energy check revealed the limitation of the wide direct-difference result. All 120 noisy primary trajectories completed, yet their median maximum physical-energy deviation was **39.24 times the initial energy**. The 95° example at the start of this README shows how a trajectory can finish with a badly distorted period. [Full results and solver checks](phase5/RESULTS.md) · [95° example](phase5/results/main/figures/heldout_example.png)
+
+## Conclusions and limitations
+
+**Conclusions.** Some equations fitted to noisy angles predicted unseen pendulum releases accurately and kept physical energy close to its initial value. With four training trajectories, replacing the 25° release with a 60° release reduced early stops for all three methods. On tests that both methods completed, weak-form SINDy gave lower mean angle errors than Savitzky–Golay differentiation under both training designs. The energy check exposed a failure that completion alone missed. With wider training, direct differences completed all 120 noisy tests at 80° and 95°, yet the median peak energy deviation was 39.24 times the initial energy.
+
+**Limitations.** The experiments used a simulated undamped pendulum, known release conditions, and independent Gaussian noise added to the angle measurements. The candidate library already contained the sine term, so recovery measured how reliably a method selected that term and estimated its coefficient. The training comparison tested one specific angle replacement. How well these findings transfer to other training angles, damped motion, or real sensor data remains open.
 
 ## Repository map
 
